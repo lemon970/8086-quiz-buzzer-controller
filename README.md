@@ -1,76 +1,92 @@
-# 8086 Quiz Buzzer Controller
+# 8086 七路竞赛抢答器控制程序
 
-Seven-player quiz buzzer controller written in 8086 assembly for an 8255/8254/8259 based teaching experiment board.
+这是一个基于 8086 汇编的七路竞赛抢答器控制程序，面向带有 8255、8254、8259 的教学实验平台。项目实现了主持人开始控制、选手抢答扫描、提前抢答违规判定、倒计时超时判定、LED 与数码管显示、蜂鸣器提示音等功能。
 
-The final version is a single-file assembly program. It scans player switches, debounces input, locks the first valid answer, detects early violations, runs an IRQ3-driven countdown through the 8259 interrupt controller, drives LEDs and a seven-segment display, and generates buzzer sounds through 8254 timer output.
-
-## Final Source
+最终展示版本是单文件汇编程序：
 
 ```text
 src/quiz_buzzer_irq3.asm
 ```
 
-This is the version intended for presentation and GitHub. Earlier split-module versions are not included here because they do not contain the final 8259 countdown implementation.
+早期分模块版本没有包含最后加入的 8259 中断倒计时逻辑，因此本仓库以最终单文件版本作为主线。
 
-## Features
+## 功能概览
 
-- 7 player inputs: `K0` to `K6`
-- Host start switch: `K7`
-- Early-answer violation detection before host start
-- Stable switch sampling with software debounce
-- Deterministic simultaneous-trigger rule: lower-numbered player wins
-- 8259 `IRQ3` interrupt hook for 1-second countdown
-- 8254 counter 0 / counter 2 timing path for countdown ticks
-- 8254 counter 1 square wave for speaker tones
-- Timeout handling: display `F`, light all LEDs, play timeout alarm
-- ESC exit path that restores the original interrupt vector and 8259 mask
+- 支持 7 路选手输入：`K0` 到 `K6`
+- `K7` 作为主持人开始开关
+- 主持人开始前抢答会判定为违规
+- 软件防抖，避免开关抖动造成误判
+- 多个选手同一扫描周期触发时，按 `K0 > K1 > ... > K6` 固定优先级锁定
+- 通过 8259 `IRQ3` 实现 1 秒倒计时中断
+- 使用 8254 计数器产生倒计时节拍和蜂鸣器方波
+- 使用 8255 控制开关输入、LED 输出和七段数码管显示
+- 超时后数码管显示 `F`，所有 LED 点亮，并播放超时提示音
+- 支持按 `ESC` 退出，并恢复原 IRQ3 中断向量和 8259 屏蔽字
 
-## Hardware Mapping
+## 硬件连接
 
-| Device | Connection |
+| 模块 | 连接说明 |
 |---|---|
-| 8254 CS | I/O decoder `Y0`, ports `280H-287H` |
-| 8254 TMR0 | 1 MHz to 1 kHz timing |
-| 8254 TMR1 | Speaker tone square wave |
-| 8254 TMR2 | 1 kHz to 1 Hz countdown tick, connected to 8259 |
-| 8255 CS | I/O decoder `Y1`, ports `288H-28FH` |
-| 8255 PA0-PA7 | Switches `K0-K7` |
-| 8255 PB0-PB7 | LEDs `L0-L7` |
-| 8255 PC0-PC6 | Seven-segment `A-G` |
-| 8255 PC7 | Speaker enable gate |
-| Main 8259 IRQ3 | 1-second countdown interrupt |
+| 8254 CS | I/O 地址译码 `Y0`，端口范围 `280H-287H` |
+| 8254 TMR0 | 1 MHz 分频到 1 kHz |
+| 8254 TMR1 | 产生蜂鸣器音调方波 |
+| 8254 TMR2 | 1 kHz 分频到 1 Hz，连接到 8259 |
+| 8255 CS | I/O 地址译码 `Y1`，端口范围 `288H-28FH` |
+| 8255 PA0-PA7 | 连接开关 `K0-K7` |
+| 8255 PB0-PB7 | 连接 LED `L0-L7` |
+| 8255 PC0-PC6 | 连接七段数码管 `A-G` |
+| 8255 PC7 | 作为蜂鸣器使能信号 |
+| 主 8259 IRQ3 | 接收 1 秒倒计时中断 |
 
-`PC7` is reserved for speaker gating, so it should not be connected to the seven-segment decimal point.
+`PC7` 被程序用作蜂鸣器门控信号，不应再连接到数码管小数点。
 
-## Runtime Behavior
+## 运行流程
 
-1. Wait until all switches return to inactive state.
-2. Wait for host start on `K7`.
-3. If any `K0-K6` player switch is active before `K7`, latch violation.
-4. After `K7`, start the IRQ3 countdown and show remaining time.
-5. During countdown, scan `K0-K6` until a stable player input appears.
-6. If a player answers before timeout, stop countdown, latch the lowest-numbered active player, show the player number and play success tone.
-7. If countdown reaches zero first, show `F`, light all LEDs and play timeout tone.
-8. Ignore later input until all switches reset.
-9. On ESC, stop output and restore the original IRQ3 vector and 8259 interrupt mask.
+1. 等待 `K0-K7` 全部回到无效状态，清空上一轮残留输入。
+2. 等待主持人拨动 `K7`。
+3. 如果 `K7` 前已有 `K0-K6` 输入，则判定为提前抢答违规。
+4. `K7` 有效后启动 IRQ3 倒计时，并在数码管和 LED 上显示剩余时间。
+5. 倒计时期间持续扫描 `K0-K6`。
+6. 若选手在超时前抢答，停止倒计时，锁定优先级最高的有效输入，显示选手编号并播放成功提示音。
+7. 若倒计时先归零，显示 `F`，点亮所有 LED，并播放超时提示音。
+8. 结果锁存后不再响应新的输入，直到所有开关复位。
+9. 按 `ESC` 退出时，关闭输出并恢复原中断环境。
 
-## Build Notes
+## 代码结构
 
-Assemble and run:
+```text
+src/
+  quiz_buzzer_irq3.asm   最终单文件版本，包含 8255、8254、8259 相关逻辑
+
+docs/
+  state-machine.md       状态机与中断流程说明
+  resume-positioning.md  简历项目描述参考
+```
+
+## 关键实现点
+
+- `INSTALL_IRQ3`：保存原 IRQ3 中断向量，安装新的倒计时中断服务程序，并临时开放 8259 的 IRQ3。
+- `TIMER_ISR`：每秒减少 `TIME_LEFT`，置位 `TIME_CHANGED`，倒计时到 0 时设置 `TIMEOUT_FLAG`，并向 8259 发送 EOI。
+- `SCAN_PLAYERS`：主循环负责刷新显示、检测超时标志和扫描选手输入。
+- `SELECT_FIRST_PLAYER`：在多个选手同时有效时，按从低位到高位的顺序确定优先级。
+- `SHOW_DIGIT`：更新七段数码管段码时保留 `PC7`，避免显示输出破坏蜂鸣器使能状态。
+- `RESTORE_IRQ3`：退出前恢复原中断向量和 8259 屏蔽字，避免影响实验环境。
+
+## 构建说明
+
+在支持 8086 汇编和 DOS 中断服务的实验环境中装配并运行：
 
 ```text
 src/quiz_buzzer_irq3.asm
 ```
 
-The code assumes a DOS-style 8086 assembly environment with access to `INT 21H` services for interrupt-vector installation and keyboard polling.
+程序依赖 `INT 21H` 完成中断向量安装、恢复和键盘轮询，因此更适合在教学实验箱配套软件或 DOS 风格汇编环境中运行。
 
-## Timing Tuning
+## 可调参数
 
-The delay loops and timer divisors depend on the board clock and emulator behavior. The main tuning points are:
+不同实验箱或模拟环境的时钟、执行速度可能不同，必要时可调整：
 
-- `COUNTDOWN_INIT`
-- `TMR0_MODE3`, `TMR1_MODE3`, `TMR2_MODE3`
-- `DELAY_DEBOUNCE`
-- `DELAY_BEEP_SHORT`, `DELAY_BEEP_LONG`, `DELAY_BEEP_GAP`
-
-Skipped: old split-module presentation. Add it back only as an appendix if you need to show development history.
+- `COUNTDOWN_INIT`：倒计时初值
+- `TMR0_MODE3`、`TMR1_MODE3`、`TMR2_MODE3`：8254 工作方式配置
+- `DELAY_DEBOUNCE`：开关防抖延时
+- `DELAY_BEEP_SHORT`、`DELAY_BEEP_LONG`、`DELAY_BEEP_GAP`：蜂鸣器提示音时长
