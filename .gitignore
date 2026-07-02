@@ -1,0 +1,10 @@
+*.obj
+*.exe
+*.lst
+*.map
+*.bak
+*.tmp
+*.zip
+*.doc
+*.docx
+*.pdf
